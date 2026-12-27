@@ -1,0 +1,351 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NNITRO Messenger</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090b12;color:#f1f4fc;font-family:Arial,sans-serif}
+button,input{font:inherit}
+button{cursor:pointer;border:0;border-radius:10px;padding:12px;background:#7857f5;color:white}
+input{padding:13px;border:1px solid #2b3040;border-radius:10px;background:#151925;color:white;outline:none}
+input:focus{border-color:#7857f5}
+.logo{font-size:32px;font-weight:900;letter-spacing:-2px}
+.logo span{color:#8a68ff}
+#auth{height:100vh;display:grid;place-items:center;padding:20px}
+.authbox{width:100%;max-width:380px;background:#141823;border:1px solid #282d3b;border-radius:20px;padding:25px}
+.authbox input{width:100%;margin:7px 0}
+.authbox button{width:100%;margin-top:8px}
+.muted{color:#8d95aa;font-size:13px}
+#app{display:none;height:100vh}
+.layout{display:flex;height:100%}
+.sidebar{width:320px;min-width:260px;background:#121621;border-right:1px solid #252b3b;display:flex;flex-direction:column}
+.head{padding:20px;border-bottom:1px solid #252b3b}
+.username{font-size:13px;color:#8d95aa;margin-top:8px}
+.tabs{display:flex;gap:6px;margin-top:15px}
+.tabs button{flex:1;padding:9px;background:#242a39;color:#aaa}
+.tabs button.active{background:#7857f5;color:white}
+.search{padding:12px}
+.search input{width:100%}
+.list{overflow:auto;flex:1}
+.person{display:flex;align-items:center;gap:12px;padding:15px;cursor:pointer;border-bottom:1px solid #202535}
+.person:hover{background:#202638}
+.avatar{width:43px;height:43px;border-radius:50%;background:#7857f5;display:grid;place-items:center;font-weight:bold;flex-shrink:0}
+.pname{font-weight:bold}
+.preview{color:#8d95aa;font-size:12px;margin-top:5px}
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.chathead{padding:18px;border-bottom:1px solid #252b3b;font-weight:bold;display:flex;align-items:center;gap:12px}
+.messages{flex:1;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:75%;padding:12px 15px;background:#222839;border-radius:14px;overflow-wrap:anywhere;align-self:flex-start}
+.msg.mine{align-self:flex-end;background:#6241ce}
+.time{font-size:10px;opacity:.6;margin-top:5px}
+.send{display:flex;gap:10px;padding:14px;border-top:1px solid #252b3b}
+.send input{flex:1;min-width:0}
+.welcome{margin:auto;text-align:center;color:#8d95aa}
+.mobileback{display:none}
+@media(max-width:650px){
+.sidebar{width:100%;min-width:0}
+.main{display:none}
+.layout.chatopen .sidebar{display:none}
+.layout.chatopen .main{display:flex}
+.mobileback{display:block;background:none;padding:0}
+}
+</style>
+</head>
+<body>
+
+<div id="auth">
+<div class="authbox">
+<div class="logo">NN<span>ITRO</span></div>
+<p class="muted">Твой мессенджер. Твои люди.</p>
+<input id="email" type="email" placeholder="Email">
+<input id="password" type="password" placeholder="Пароль (минимум 6 символов)">
+<input id="regname" placeholder="Имя пользователя">
+<button onclick="register()">Создать аккаунт</button>
+<button onclick="login()" style="background:#252b3b">Войти</button>
+<p class="muted" id="authstatus"></p>
+</div>
+</div>
+
+<div id="app">
+<div class="layout" id="layout">
+<aside class="sidebar">
+<div class="head">
+<div class="logo">NN<span>ITRO</span></div>
+<div class="username" id="myname"></div>
+<div class="tabs">
+<button class="active" onclick="tab('chats',this)">Чаты</button>
+<button onclick="tab('users',this)">Люди</button>
+<button onclick="logout()">Выход</button>
+</div>
+</div>
+<div class="search">
+<input id="search" placeholder="Поиск..." oninput="search()">
+</div>
+<div class="list" id="list"></div>
+</aside>
+<main class="main">
+<div class="chathead">
+<button class="mobileback" onclick="back()">←</button>
+<span id="chatname">NNITRO Messenger</span>
+</div>
+<div class="messages" id="messages">
+<div class="welcome">
+<div class="logo">NN<span>ITRO</span></div>
+<p>Выбери пользователя и начни общение</p>
+</div>
+</div>
+<form class="send" onsubmit="send(event)">
+<input id="message" placeholder="Написать сообщение..." autocomplete="off">
+<button>➤</button>
+</form>
+</main>
+</div>
+</div>
+
+<script>
+const URL="https://esqiwbccaueaibklruxy.supabase.co";
+const KEY="sb_publishable_ntseyyHJjCEonwUtUj7t8w_h_uAIa9Z";
+const db=supabase.createClient(URL,KEY);
+
+let me=null,profile=null,active=null,channel=null;
+let mode="chats",people=[],chatlist=[];
+
+function msgStatus(t){
+ document.getElementById("authstatus").textContent=t;
+}
+
+async function register(){
+ let email=document.getElementById("email").value.trim();
+ let password=document.getElementById("password").value;
+ let name=document.getElementById("regname").value.trim();
+
+ if(!email||!password||!name)return msgStatus("Заполни все поля");
+ if(password.length<6)return msgStatus("Пароль минимум 6 символов");
+
+ msgStatus("Регистрация...");
+ let {data,error}=await db.auth.signUp({email,password});
+ if(error)return msgStatus(error.message);
+ if(!data.user)return msgStatus("Проверь почту для подтверждения");
+
+ me=data.user;
+ let {error:e}=await db.from("profiles").insert({
+  id:me.id,username:name
+ });
+ if(e)return msgStatus(e.message);
+ await start();
+}
+
+async function login(){
+ let {data,error}=await db.auth.signInWithPassword({
+  email:document.getElementById("email").value.trim(),
+  password:document.getElementById("password").value
+ });
+ if(error)return msgStatus(error.message);
+ me=data.user;
+ await start();
+}
+
+async function logout(){
+ await db.auth.signOut();
+ location.reload();
+}
+
+async function start(){
+ let {data,error}=await db.from("profiles")
+  .select("*").eq("id",me.id).single();
+
+ if(error)return msgStatus(error.message);
+
+ profile=data;
+ document.getElementById("auth").style.display="none";
+ document.getElementById("app").style.display="block";
+ document.getElementById("myname").textContent="Вы: "+profile.username;
+
+ await loadPeople();
+ await loadChats();
+}
+
+async function loadPeople(){
+ let {data,error}=await db.from("profiles").select("*");
+ if(error)return alert(error.message);
+ people=(data||[]).filter(x=>x.id!==me.id);
+}
+
+function tab(t,b){
+ mode=t;
+ document.querySelectorAll(".tabs button").forEach(x=>x.classList.remove("active"));
+ b.classList.add("active");
+ document.getElementById("search").value="";
+ if(t==="users")renderPeople(people);
+ else loadChats();
+}
+
+function search(){
+ let q=document.getElementById("search").value.toLowerCase();
+ if(mode==="users"){
+  renderPeople(people.filter(x=>x.username.toLowerCase().includes(q)));
+ }else{
+  loadChats(q);
+ }
+}
+
+function renderPeople(arr){
+ let box=document.getElementById("list");
+ box.innerHTML="";
+ arr.forEach(u=>{
+  let el=document.createElement("div");
+  el.className="person";
+  el.innerHTML='<div class="avatar"></div><div><div class="pname"></div><div class="preview">Начать переписку</div></div>';
+  el.querySelector(".avatar").textContent=u.username[0].toUpperCase();
+  el.querySelector(".pname").textContent=u.username;
+  el.onclick=()=>createChat(u);
+  box.appendChild(el);
+ });
+}
+
+async function createChat(u){
+ // Проверяем, есть ли уже личный чат с пользователем
+ let {data:mine}=await db.from("chat_members")
+  .select("chat_id").eq("user_id",me.id);
+
+ let {data:theirs}=await db.from("chat_members")
+  .select("chat_id").eq("user_id",u.id);
+
+ let common=(mine||[]).find(x=>(theirs||[]).some(y=>y.chat_id===x.chat_id));
+
+ if(common){
+  openChat(common.chat_id,u);
+  return;
+ }
+
+ let {data:c,error}=await db.from("chats")
+  .insert({created_by:me.id}).select().single();
+
+ if(error)return alert(error.message);
+
+ let {error:e}=await db.from("chat_members").insert([
+  {chat_id:c.id,user_id:me.id},
+  {chat_id:c.id,user_id:u.id}
+ ]);
+
+ if(e)return alert(e.message);
+
+ await loadChats();
+ openChat(c.id,u);
+}
+
+async function loadChats(q=""){
+ let {data:m,error}=await db.from("chat_members")
+  .select("chat_id").eq("user_id",me.id);
+
+ if(error)return alert(error.message);
+
+ let ids=(m||[]).map(x=>x.chat_id);
+ let box=document.getElementById("list");
+ box.innerHTML="";
+
+ if(!ids.length){
+  box.innerHTML='<p class="preview" style="padding:20px">Чатов пока нет. Открой вкладку Люди.</p>';
+  return;
+ }
+
+ let {data:cs,error:e}=await db.from("chats")
+  .select("id,chat_members(user_id,profiles(username))")
+  .in("id",ids);
+
+ if(e)return alert(e.message);
+
+ chatlist=cs||[];
+ chatlist.forEach(c=>{
+  let other=c.chat_members.find(x=>x.user_id!==me.id);
+  let name=other?.profiles?.username||"Чат";
+  if(!name.toLowerCase().includes(q.toLowerCase()))return;
+
+  let el=document.createElement("div");
+  el.className="person";
+  el.innerHTML='<div class="avatar"></div><div><div class="pname"></div><div class="preview">Открыть переписку</div></div>';
+  el.querySelector(".avatar").textContent=name[0].toUpperCase();
+  el.querySelector(".pname").textContent=name;
+  el.onclick=()=>openChat(c.id,{username:name});
+  box.appendChild(el);
+ });
+}
+
+async function openChat(id,u){
+ active=id;
+ document.getElementById("layout").classList.add("chatopen");
+ document.getElementById("chatname").textContent=u.username;
+
+ await loadMessages();
+
+ if(channel)await db.removeChannel(channel);
+
+ channel=db.channel("messages-"+id)
+ .on("postgres_changes",{
+  event:"INSERT",schema:"public",table:"messages",
+  filter:"chat_id=eq."+id
+ },payload=>{
+  if(payload.new.user_id!==me.id)addMessage(payload.new);
+ }).subscribe();
+}
+
+function back(){
+ document.getElementById("layout").classList.remove("chatopen");
+}
+
+async function loadMessages(){
+ let box=document.getElementById("messages");
+ box.innerHTML="";
+
+ let {data,error}=await db.from("messages")
+  .select("*").eq("chat_id",active)
+  .order("created_at",{ascending:true});
+
+ if(error)return alert(error.message);
+ (data||[]).forEach(addMessage);
+ box.scrollTop=box.scrollHeight;
+}
+
+function addMessage(m){
+ let box=document.getElementById("messages");
+ let el=document.createElement("div");
+ el.className="msg"+(m.user_id===me.id?" mine":"");
+ el.textContent=m.content;
+
+ let tm=document.createElement("div");
+ tm.className="time";
+ tm.textContent=new Date(m.created_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+ el.appendChild(tm);
+ box.appendChild(el);
+ box.scrollTop=box.scrollHeight;
+}
+
+async function send(e){
+ e.preventDefault();
+ if(!active)return alert("Сначала выбери чат");
+
+ let input=document.getElementById("message");
+ let text=input.value.trim();
+ if(!text)return;
+
+ input.value="";
+ let {error}=await db.from("messages").insert({
+  chat_id:active,user_id:me.id,content:text
+ });
+
+ if(error)alert(error.message);
+}
+
+db.auth.getSession().then(({data})=>{
+ if(data.session){
+  me=data.session.user;
+  start();
+ }
+});
+</script>
+</body>
+</html>
